@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tetris Blocks — Puzzle de blocs</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b1020;height:100%;overflow:hidden;
+    font-family:'Segoe UI',Arial,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none;}
+  #wrap{position:relative;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;}
+  canvas{background:#0b1020;display:block;box-shadow:0 0 40px rgba(80,140,255,.3);}
+  #hint{position:absolute;bottom:8px;width:100%;text-align:center;color:#4a5578;font-size:12px;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="540"></canvas>
+  <div id="hint">← → déplacer • ↓ chute douce • Espace : dépôt instantané • ↑ / W : rotation • C : réserve • P : pause • M : son</div>
+</div>
+<script>
+'use strict';
+const cv=document.getElementById('game');
+const ctx=cv.getContext('2d');
+const W=960,H=540;
+const COLS=10,ROWS=20;
+const CELL=24;
+const BW=COLS*CELL,BH=ROWS*CELL;
+const BX=(W-BW)/2-60; // plateau décalé pour laisser place aux panneaux
+const BY=(H-BH)/2;
+const BEST_KEY='tetris_blocks_best';
+
+function fit(){
+  const r=Math.min(innerWidth/W,innerHeight/H);
+  cv.style.width=(W*r)+'px';cv.style.height=(H*r)+'px';
+}
+addEventListener('resize',fit);fit();
+
+// ---------- Audio ----------
+const SFX={
+  ac:null,muted:false,
+  init(){ if(!this.ac){ try{ this.ac=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+    if(this.ac&&this.ac.state==='suspended')this.ac.resume(); },
+  tone(f,dur,type,vol,slide,delay){
+    if(this.muted||!this.ac)return;
+    const t=this.ac.currentTime+(delay||0);
+    const o=this.ac.createOscillator(),g=this.ac.createGain();
+    o.type=type||'sine';o.frequency.setValueAtTime(f,t);
+    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    g.gain.setValueAtTime(vol||0.12,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+    o.connect(g);g.connect(this.ac.destination);o.start(t);o.stop(t+dur);
+  },
+  move(){ this.tone(220,0.04,'square',0.05); },
+  rotate(){ this.tone(440,0.06,'triangle',0.09,660); },
+  lock(){ this.tone(160,0.07,'square',0.09,110); },
+  clear(lines){
+    // arpège montant, plus riche selon le nombre de lignes
+    const notes=[523,659,784,1047];
+    for(let i=0;i<Math.max(2,lines+1);i++)
+      this.tone(notes[Math.min(i,3)],0.14,'triangle',0.12,undefined,i*0.07);
+    if(lines===4){this.tone(1319,0.3,'triangle',0.12,undefined,0.3);}
+  },
+  hard(){ this.tone(300,0.06,'square',0.1,150); },
+  hold(){ this.tone(500,0.08,'sine',0.09,700); },
+  level(){ this.tone(659,0.1,'triangle',0.11);setTimeout(()=>this.tone(880,0.15,'triangle',0.11),100);
+    setTimeout(()=>this.tone(1319,0.2,'triangle',0.11),200); },
+  over(){
+    this.tone(440,0.2,'square',0.1,330);
+    setTimeout(()=>this.tone(330,0.2,'square',0.1,220),200);
+    setTimeout(()=>this.tone(220,0.4,'square',0.1,110),400);
+  },
+  start(){ this.tone(523,0.1,'triangle',0.1);setTimeout(()=>this.tone(784,0.15,'triangle',0.1),100); }
+};
+
+// ---------- Pièces ----------
+const PIECES={
+  I:{c:'#4dd8ff',cells:[[0,0,1,0,2,0,3,0],[2,0,2,1,2,2,2,3],[0,1,1,1,2,1,3,1],[1,0,1,1,1,2,1,3]],w:[4,1,4,1]},
+  O:{c:'#ffd23d',cells:[[0,0,1,0,0,1,1,1],[0,0,1,0,0,1,1,1],[0,0,1,0,0,1,1,1],[0,0,1,0,0,1,1,1]],w:[2,2,2,2]},
+  T:{c:'#b06dff',cells:[[0,0,1,0,2,0,1,1],[1,0,1,1,2,1,1,2],[0,1,1,1,2,1,1,0],[1,0,0,1,1,1,1,2]],w:[3,2,3,2]},
+  S:{c:'#5dd45d',cells:[[1,0,2,0,0,1,1,1],[1,0,1,1,2,1,2,2],[1,1,2,1,0,2,1,2],[0,0,0,1,1,1,1,2]],w:[3,2,3,2]},
+  Z:{c:'#ff5d6d',cells:[[0,0,1,0,1,1,2,1],[2,0,1,1,2,1,1,2],[0,1,1,1,1,2,2,2],[1,0,0,1,1,1,0,2]],w:[3,2,3,2]},
+  J:{c:'#5d8cff',cells:[[0,0,0,1,1,1,2,1],[1,0,2,0,1,1,1,2],[0,1,1,1,2,1,2,2],[1,0,1,1,0,2,1,2]],w:[3,2,3,2]},
+  L:{c:'#ff9e3d',cells:[[2,0,0,1,1,1,2,1],[1,0,1,1,1,2,2,2],[0,1,1,1,2,1,0,2],[0,0,1,0,1,1,1,2]],w:[3,2,3,2]}
+};
+// cellules : 8 valeurs (4 points x,y en unités de cellule) par rotation
+const KEYS=Object.keys(PIECES);
+
+function newPiece(){
+  const type=pieceBag.shift();
+  refillBag();
+  return {type,rot:0,x:Math.floor((COLS-PIECES[type].w[0])/2),y:-1};
+}
+let pieceBag=[];
+function refillBag(){
+  while(pieceBag.length<5){
+    const bag=KEYS.slice();
+    for(let i=bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]];}
+    pieceBag.push(...bag);
+  }
+}
+
+// ---------- État ----------
+const STATE={MENU:0,PLAYING:1,PAUSED:2,CLEARING:3,OVER:4};
+let state=STATE.MENU;
+const game={score:0,best:0,lines:0,level:1,shake:0,time:0,flashLine:0,combo:0};
+try{game.best=parseInt(localStorage.getItem(BEST_KEY)||'0',10)||0;}catch(e){}
+let grid=[]; // 0 vide, sinon index couleur
+let piece=null,hold=null,holdUsed=false,next=[];
+let fallTimer=0,lockTimer=0,clearTimer=0,clearRows=[],animT=0;
+
+function resetGrid(){grid=Array.from({length:ROWS},()=>new Array(COLS).fill(0));}
+function speed(){ return Math.max(0.05,0.72*Math.pow(0.82,game.level-1)); }
+
+function startGame(){
+  resetGrid();refillBag();pieceBag.length=0;refillBag();
+  game.score=0;game.lines=0;game.level=1;game.shake=0;game.combo=0;
+  hold=null;holdUsed=false;fallTimer=0;lockTimer=0;
+  piece=newPiece();
+  state=STATE.PLAYING;SFX.start();
+}
+function gameOver(){
+  state=STATE.OVER;SFX.over();
+  if(game.score>game.best){game.best=game.score;try{localStorage.setItem(BEST_KEY,String(game.best));}catch(e){}}
+}
+
+// ---------- Actions ----------
+function cellsOf(p,rot){
+  const def=PIECES[p.type],r=(rot!==undefined?rot:p.rot)%4,c=def.cells[r];
+  const out=[];
+  for(let i=0;i<4;i++)out.push([p.x+c[i*2],p.y+c[i*2+1]]);
+  return out;
+}
+function collides(p,rot,dx,dy){
+  const test={...p,x:p.x+(dx||0),y:p.y+(dy||0),rot:(rot!==undefined?rot:p.rot)};
+  for(const [cx,cy] of cellsOf(test)){
+    if(cx<0||cx>=COLS||cy>=ROWS)return true;
+    if(cy>=0&&grid[cy][cx])return true;
+  }
+  return false;
+}
+function tryMove(dx){
+  if(state!==STATE.PLAYING)return;
+  const p={...piece,x:piece.x+dx};
+  if(!collides(p)){piece=p;SFX.move();}
+}
+function tryRotate(){
+  if(state!==STATE.PLAYING)return;
+  const nr=(piece.rot+1)%4;
+  // kicks simples
+  for(const k of [0,-1,1,-2,2]){
+    const p={...piece,rot:nr,x:piece.x+k};
+    if(!collides(p)){piece=p;SFX.rotate();return;}
+  }
+}
+function softDrop(){
+  if(state!==STATE.PLAYING)return;
+  const p={...piece,y:piece.y+1};
+  if(!collides(p)){piece=p;game.score+=1;}
+  else lockTimer=speed()*0.5;
+}
+function hardDrop(){
+  if(state!==STATE.PLAYING)return;
+  let d=0;
+  while(!collisesSafe(piece,d+1))d++;
+  piece={...piece,y:piece.y+d};
+  game.score+=d*2;
+  game.shake=Math.max(game.shake,4+d*0.3);
+  SFX.hard();
+  lockPiece();
+}
+function collisesSafe(p,dy){return collides(p,undefined,0,dy);}
+function doHold(){
+  if(state!==STATE.PLAYING||holdUsed)return;
+  SFX.hold();
+  const t=piece.type;
+  if(hold){piece=newPieceOfType(hold);}else{piece=newPiece();}
+  hold=t;holdUsed=true;
+}
+function newPieceOfType(type){
+  return {type,rot:0,x:Math.floor((COLS-PIECES[type].w[0])/2),y:-1};
+}
+
+function lockPiece(){
+  let over=false;
+  for(const [cx,cy] of cellsOf(piece)){
+    if(cy<0){over=true;continue;}
+    if(cx<0||cx>=COLS){over=true;continue;} // jamais hors grille
+    grid[cy][cx]=KEYS.indexOf(piece.type)+1;
+  }
+  SFX.lock();
+  if(over){gameOver();return;} // pièce verrouillée au-dessus du plateau
+  // lignes complètes ?
+  clearRows=[];
+  for(let y=0;y<ROWS;y++)if(grid[y].every(v=>v))clearRows.push(y);
+  if(clearRows.length){
+    state=STATE.CLEARING;clearTimer=0;
+    const n=clearRows.length;
+    game.combo++;
+    const base=[0,100,300,500,800][Math.min(n,4)];
+    game.score+=base*game.level+(game.combo>1?50*game.combo:0);
+    game.lines+=n;
+    const nl=1+Math.floor(game.lines/10);
+    if(nl>game.level){game.level=nl;setTimeout(()=>SFX.level(),300);}
+    SFX.clear(n);
+    game.shake=Math.max(game.shake,3+n*2);
+  }else{
+    game.combo=0;
+    if(over){gameOver();return;}
+    spawnNext();
+  }
+}
+function spawnNext(){
+  piece=newPiece();holdUsed=false;
+  if(collides(piece,undefined,0,0))gameOver();
+}
+function finishClear(){
+  // retire les lignes avec animation descendante
+  for(const y of clearRows){
+    grid.splice(y,1);
+    grid.unshift(new Array(COLS).fill(0));
+  }
+  clearRows=[];
+  state=STATE.PLAYING;
+  spawnNext();
+}
+
+addEventListener('keydown',e=>{
+  if(e.code==='KeyM'){SFX.init();SFX.muted=!SFX.muted;return;}
+  if(e.code==='KeyP'){
+    if(state===STATE.PLAYING)state=STATE.PAUSED;
+    else if(state===STATE.PAUSED)state=STATE.PLAYING;
+    return;
+  }
+  if(state===STATE.MENU||state===STATE.OVER){
+    if(e.code==='Space'||e.code==='Enter'){SFX.init();startGame();}
+    return;
+  }
+  if(state!==STATE.PLAYING)return;
+  SFX.init();
+  switch(e.code){
+    case 'ArrowLeft':case 'KeyQ':case 'KeyA':tryMove(-1);break;
+    case 'ArrowRight':case 'KeyD':tryMove(1);break;
+    case 'ArrowDown':case 'KeyS':softDrop();fallTimer=0;break;
+    case 'ArrowUp':case 'KeyW':case 'KeyX':tryRotate();break;
+    case 'Space':hardDrop();break;
+    case 'KeyC':case 'ShiftLeft':doHold();break;
+  }
+  if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Space'].includes(e.code))e.preventDefault();
+});
+
+// ---------- Mise à jour ----------
+function update(dt){
+  game.time+=dt;
+  if(game.shake>0)game.shake=Math.max(0,game.shake-25*dt);
+  if(state===STATE.CLEARING){
+    clearTimer+=dt;animT=clearTimer;
+    if(clearTimer>=0.35)finishClear();
+    return;
+  }
+  if(state!==STATE.PLAYING)return;
+  fallTimer+=dt;
+  // verrouillage progressif quand la pièce touche le sol
+  if(collides(piece,undefined,0,1)){
+    lockTimer+=dt;
+    if(lockTimer>=speed()*0.6){lockPiece();lockTimer=0;}
+  }else{
+    lockTimer=0;
+    if(fallTimer>=speed()){
+      fallTimer=0;
+      piece={...piece,y:piece.y+1};
+    }
+  }
+}
+
+// ---------- Dessin ----------
+function cellColor(v,alpha){
+  const c=PIECES[KEYS[v-1]].c;
+  return alpha!==undefined?c+Math.round(alpha*255).toString(16).padStart(2,'0'):c;
+}
+function drawCell(x,y,color,size,alpha,glow){
+  const px=BX+x*CELL,py=BY+y*CELL,s=size||CELL;
+  ctx.globalAlpha=alpha!==undefined?alpha:1;
+  ctx.fillStyle=color;
+  roundRect(px+1,py+1,s-2,s-2,4);ctx.fill();
+  // relief
+  ctx.fillStyle='rgba(255,255,255,.35)';
+  roundRect(px+3,py+3,s-6,4,2);ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,.3)';
+  roundRect(px+3,py+s-7,s-6,4,2);ctx.fill();
+  if(glow){ctx.shadowColor=color;ctx.shadowBlur=10;ctx.fill();ctx.shadowBlur=0;}
+  ctx.globalAlpha=1;
+}
+function roundRect(x,y,w,h,r){
+  if(w<1||h<1)return;
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function drawBoard(){
+  // fond du plateau
+  ctx.fillStyle='rgba(10,15,35,.9)';roundRect(BX-6,BY-6,BW+12,BH+12,8);ctx.fill();
+  ctx.strokeStyle='rgba(110,140,255,.5)';ctx.lineWidth=2;roundRect(BX-6,BY-6,BW+12,BH+12,8);ctx.stroke();
+  // grille
+  ctx.strokeStyle='rgba(255,255,255,.05)';ctx.lineWidth=1;
+  for(let x=1;x<COLS;x++){ctx.beginPath();ctx.moveTo(BX+x*CELL,BY);ctx.lineTo(BX+x*CELL,BY+BH);ctx.stroke();}
+  for(let y=1;y<ROWS;y++){ctx.beginPath();ctx.moveTo(BX,BY+y*CELL);ctx.lineTo(BX+BW,BY+y*CELL);ctx.stroke();}
+  // blocs posés
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const v=grid[y][x];
+    if(!v)continue;
+    const ci=clearRows.indexOf(y);
+    if(ci>=0){
+      // animation de disparition : flash + rétrécissement
+      const t=clearTimer/0.35;
+      const a=1-t;
+      ctx.globalAlpha=a;
+      ctx.fillStyle='#ffffff';
+      const g=1-t*0.9;
+      const px=BX+x*CELL+(CELL-CELL*g)/2,py=BY+y*CELL+(CELL-CELL*g)/2;
+      roundRect(px+1,py+1,CELL*g-2,CELL*g-2,4);ctx.fill();
+      ctx.globalAlpha=1;
+    }else{
+      drawCell(x,y,cellColor(v));
+    }
+  }
+}
+function drawGhost(){
+  let d=0;
+  while(!collides(piece,undefined,0,d+1)&&d<ROWS)d++;
+  if(d===0)return;
+  const gp={...piece,rot:piece.rot,x:piece.x,y:piece.y+d};
+  for(const [cx,cy] of cellsOf(gp)){
+    if(cy<0)continue;
+    ctx.strokeStyle='rgba(255,255,255,.28)';ctx.lineWidth=1.5;
+    roundRect(BX+cx*CELL+2,BY+cy*CELL+2,CELL-4,CELL-4,4);ctx.stroke();
+  }
+}
+function drawPiece(p){
+  for(const [cx,cy] of cellsOf(p)){
+    if(cy<0)continue;
+    drawCell(cx,cy,PIECES[p.type].c,CELL,undefined,true);
+  }
+}
+function drawMini(px,py,type,box){
+  const def=PIECES[type],c=def.cells[0],cw=def.w[0];
+  const s=Math.min(box/4.2,16);
+  const ox=px+(box-cw*s)/2, oy=py+(box-2*s)/2-s/2;
+  for(let i=0;i<4;i++){
+    const x=c[i*2],y=c[i*2+1];
+    if(y>1&&cw>2)continue; // compresse visuellement
+    ctx.fillStyle=def.c;
+    roundRect(ox+x*s+1,oy+y*s+1,s-2,s-2,3);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.3)';
+    roundRect(ox+x*s+2,oy+y*s+2,s-5,2,1);ctx.fill();
+  }
+}
+function drawPanel(){
+  ctx.textAlign='left';ctx.textBaseline='top';
+  // Suivant
+  const nx=BX+BW+24;
+  ctx.fillStyle='#8fa3d9';ctx.font='bold 15px "Segoe UI",Arial';
+  ctx.fillText('SUIVANT',nx,BY+4);
+  const list=(hold!==null?[hold]:[]).concat(pieceBag.slice(0,3));
+  let ny=BY+28;
+  for(let i=0;i<Math.min(list.length,4);i++){
+    drawMini(nx,ny,list[i],74);ny+=62;
+  }
+  // Réserve
+  const hx=BX-118;
+  ctx.fillStyle='#8fa3d9';ctx.font='bold 15px "Segoe UI",Arial';
+  ctx.fillText('RÉSERVE',hx,BY+4);
+  ctx.strokeStyle=holdUsed?'rgba(120,130,160,.35)':'rgba(110,140,255,.6)';
+  ctx.lineWidth=1.5;roundRect(hx-6,BY+24,86,64,8);ctx.stroke();
+  if(hold){ctx.globalAlpha=holdUsed?0.4:1;drawMini(hx,BY+30,hold,74);ctx.globalAlpha=1;}
+  // Stats
+  const sy=BY+BH-150;
+  ctx.fillStyle='#8fa3d9';ctx.font='bold 15px "Segoe UI",Arial';
+  ctx.fillText('SCORE',hx,sy);
+  ctx.fillStyle='#ffffff';ctx.font='bold 24px "Segoe UI",Arial';
+  ctx.fillText(String(game.score),hx,sy+20);
+  ctx.fillStyle='#8fa3d9';ctx.font='bold 13px "Segoe UI",Arial';
+  ctx.fillText('RECORD  '+game.best,hx,sy+52);
+  ctx.fillText('NIVEAU  '+game.level,hx,sy+74);
+  ctx.fillText('LIGNES  '+game.lines,hx,sy+96);
+}
+function drawHud(){
+  // titre au-dessus
+  ctx.textAlign='center';ctx.textBaseline='top';
+  ctx.fillStyle='#7dd3fc';ctx.font='bold 20px "Segoe UI",Arial';
+  ctx.fillText('TETRIS BLOCKS',W/2,12);
+  if(game.combo>1){
+    ctx.fillStyle='#ffd23d';ctx.font='bold 17px "Segoe UI",Arial';
+    ctx.fillText('COMBO x'+game.combo,W/2,38);
+  }
+  ctx.textAlign='left';
+}
+function drawMenu(){
+  ctx.fillStyle='rgba(8,12,30,.8)';ctx.fillRect(0,0,W,H);
+  // blocs décoratifs
+  const deco=[['T','#b06dff',150,140],['L','#ff9e3d',300,120],['I','#4dd8ff',660,140],['S','#5dd45d',800,160],['Z','#ff5d6d',200,320],['J','#5d8cff',760,300]];
+  for(const [t,c,x,y] of deco){
+    ctx.save();ctx.translate(x,y+Math.sin(game.time*2+x)*8);ctx.rotate(Math.sin(game.time/3+x)*0.15);
+    ctx.fillStyle=c;ctx.globalAlpha=0.85;
+    const d=PIECES[t].cells[0],cw=PIECES[t].w[0],s=18;
+    for(let i=0;i<4;i++){roundRect(d[i*2]*s-(cw*s)/2+ (cw>2?0:0),d[i*2+1]*s-18,14,14,3);ctx.fill();}
+    ctx.restore();ctx.globalAlpha=1;
+  }
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#7dd3fc';ctx.font='bold 50px "Segoe UI",Arial';
+  ctx.fillText('TETRIS BLOCKS',W/2,225);
+  ctx.fillStyle='#c9d6ff';ctx.font='19px "Segoe UI",Arial';
+  ctx.fillText('Faites pivoter et empilez les tétrominos pour éliminer des lignes !',W/2,272);
+  ctx.font='15px "Segoe UI",Arial';ctx.fillStyle='#8fa3d9';
+  ctx.fillText('← → déplacer • ↓ chute douce • Espace dépôt instantané • ↑ rotation • C réserve',W/2,306);
+  ctx.fillText('1 ligne = 100 × niveau • 4 lignes (TETRIS !) = 800 × niveau • combos bonus',W/2,332);
+  const bl=0.6+0.4*Math.sin(game.time*4);
+  ctx.fillStyle='rgba(125,211,252,'+bl+')';ctx.font='bold 26px "Segoe UI",Arial';
+  ctx.fillText('Appuyez sur Espace pour jouer',W/2,395);
+  if(game.best>0){ctx.fillStyle='#8fa3d9';ctx.font='16px "Segoe UI",Arial';
+    ctx.fillText('Record : '+game.best,W/2,440);}
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+}
+function drawOver(){
+  ctx.fillStyle='rgba(5,8,20,.85)';ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#ff5d6d';ctx.font='bold 46px "Segoe UI",Arial';
+  ctx.fillText('PARTIE TERMINÉE',W/2,180);
+  ctx.fillStyle='#ffffff';ctx.font='bold 34px "Segoe UI",Arial';
+  ctx.fillText('Score : '+game.score,W/2,248);
+  ctx.fillStyle='#c9d6ff';ctx.font='19px "Segoe UI",Arial';
+  ctx.fillText('Lignes : '+game.lines+'   •   Niveau : '+game.level,W/2,296);
+  if(game.score>=game.best&&game.score>0){
+    ctx.fillStyle='#7CFC98';ctx.font='bold 22px "Segoe UI",Arial';
+    ctx.fillText('NOUVEAU RECORD !',W/2,336);
+  }else{
+    ctx.fillStyle='#8fa3d9';ctx.font='18px "Segoe UI",Arial';
+    ctx.fillText('Record : '+game.best,W/2,336);
+  }
+  const bl=0.6+0.4*Math.sin(game.time*4);
+  ctx.fillStyle='rgba(125,211,252,'+bl+')';ctx.font='bold 24px "Segoe UI",Arial';
+  ctx.fillText('Espace pour rejouer',W/2,396);
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+}
+function draw(){
+  ctx.save();
+  if(game.shake>0)ctx.translate((Math.random()*2-1)*game.shake,(Math.random()*2-1)*game.shake);
+  // fond
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0b1020');g.addColorStop(1,'#141b38');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  drawHud();
+  drawBoard();
+  if(state===STATE.PLAYING||state===STATE.PAUSED||state===STATE.CLEARING){
+    if(state!==STATE.CLEARING){drawGhost();drawPiece(piece);}
+  }
+  drawPanel();
+  if(state===STATE.MENU)drawMenu();
+  if(state===STATE.PAUSED){
+    ctx.fillStyle='rgba(5,8,20,.7)';ctx.fillRect(0,0,W,H);
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillStyle='#ffffff';ctx.font='bold 40px "Segoe UI",Arial';
+    ctx.fillText('PAUSE',W/2,H/2-10);
+    ctx.font='17px "Segoe UI",Arial';ctx.fillStyle='#8fa3d9';
+    ctx.fillText('Appuyez sur P pour reprendre',W/2,H/2+35);
+    ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  }
+  if(state===STATE.OVER)drawOver();
+  ctx.restore();
+}
+
+// ---------- Boucle ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  update(dt);draw();
+  requestAnimationFrame(frame);
+}
+resetGrid();refillBag();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

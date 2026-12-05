@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arcade HTML5 — Jeux</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{min-height:100vh;background:#0a0e24;color:#e2e8f0;
+    font-family:'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 20px}
+  h1{font-size:2.4rem;letter-spacing:2px;color:#7dd3fc;margin-bottom:8px;text-align:center}
+  .sub{color:#94a3b8;margin-bottom:44px;text-align:center}
+  .grid{display:flex;gap:28px;flex-wrap:wrap;justify-content:center;max-width:1320px}
+  .card{width:390px;background:#12173a;border:1px solid #2a3560;border-radius:14px;
+    padding:28px;text-decoration:none;color:inherit;display:block;
+    transition:transform .2s, box-shadow .2s, border-color .2s}
+  .card:hover{transform:translateY(-6px);border-color:#38bdf8;box-shadow:0 12px 34px rgba(56,189,248,.18)}
+  .icon{font-size:3rem;margin-bottom:14px}
+  .card h2{font-size:1.4rem;margin-bottom:10px}
+  .card.runner h2{color:#fbbf24}
+  .card.shooter h2{color:#7dd3fc}
+  .card.balloon h2{color:#ffd23d}
+  .card.balloon{border-color:#5a4a20}
+  .card.balloon:hover{border-color:#ffd23d;box-shadow:0 12px 34px rgba(255,210,61,.18)}
+  .card.tetris h2{color:#7CFC98}
+  .card.tetris{border-color:#2a6a40}
+  .card.tetris:hover{border-color:#7CFC98;box-shadow:0 12px 34px rgba(124,252,152,.18)}
+  .card p{color:#a5b4d0;font-size:.95rem;line-height:1.5;margin-bottom:16px}
+  .tags{display:flex;gap:8px;flex-wrap:wrap}
+  .tag{font-size:.75rem;padding:4px 10px;border-radius:99px;background:#1c2448;color:#8fa3d9}
+  .play{margin-top:18px;display:inline-block;font-weight:bold}
+  .card.runner .play{color:#fbbf24}
+  .card.shooter .play{color:#38bdf8}
+  .card.balloon .play{color:#ffd23d}
+  .card.tetris .play{color:#7CFC98}
+  footer{margin-top:48px;color:#475569;font-size:.85rem}
+</style>
+</head>
+<body>
+  <h1>ARCADE HTML5</h1>
+  <p class="sub">Quatre jeux 100% HTML5 Canvas &amp; JavaScript — aucune bibliothèque externe</p>
+  <div class="grid">
+    <a class="card runner" href="endless-runner.html">
+      <div class="icon">🏃</div>
+      <h2>Endless Runner</h2>
+      <p>Courez, sautez et glissez pour esquiver les obstacles dans un monde au défilement infini. Vitesse croissante, pièces à collecter et record à battre !</p>
+      <div class="tags">
+        <span class="tag">Course infinie</span><span class="tag">Saut / Glissade</span><span class="tag">Clavier &amp; tactile</span>
+      </div>
+      <span class="play">JOUER →</span>
+    </a>
+    <a class="card shooter" href="space-shooter.html">
+      <div class="icon">🚀</div>
+      <h2>Space Shooter</h2>
+      <p>Pilotez votre vaisseau, éliminez les ennemis et survivez à des vagues incessantes ! Sons de lasers et d'explosions, particules, champ d'étoiles et BOSS toutes les 5 vagues.</p>
+      <div class="tags">
+        <span class="tag">Tir frénétique</span><span class="tag">Vagues &amp; BOSS</span><span class="tag">Bonus &amp; bombes</span>
+      </div>
+      <span class="play">JOUER →</span>
+    </a>
+    <a class="card balloon" href="balloon-pop.html">
+      <div class="icon">🎈</div>
+      <h2>Balloon Pop</h2>
+      <p>Éclatez un maximum de ballons en 60 secondes ! Combos, ballons dorés, bombes piégées, particules et sons d'éclatement. Un jeu occasionnel coloré pour toute la famille.</p>
+      <div class="tags">
+        <span class="tag">Casual &amp; coloré</span><span class="tag">Combos</span><span class="tag">Souris &amp; tactile</span>
+      </div>
+      <span class="play">JOUER →</span>
+    </a>
+    <a class="card tetris" href="tetris-blocks.html">
+      <div class="icon">🧱</div>
+      <h2>Tetris Blocks</h2>
+      <p>Faites pivoter et empilez les tétrominos pour éliminer des lignes ! Pièce fantôme, réserve, combos, son rotation et lignes, animations fluides. Le classique du puzzle, soigné et sans dépendance.</p>
+      <div class="tags">
+        <span class="tag">Puzzle</span><span class="tag">Réserve &amp; fantôme</span><span class="tag">Clavier</span>
+      </div>
+      <span class="play">JOUER →</span>
+    </a>
+  </div>
+  <footer>ZQSD / Flèches pour jouer • P : pause • M : son</footer>
+</body>
+</html>
